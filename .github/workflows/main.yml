@@ -1,0 +1,59 @@
+name: Generate IPTV playlist
+
+on:
+  schedule:
+    - cron: '0 22 * * *'   # UTC 22:00 = 北京时间 06:00
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: iptv-generate
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - name: Clone upstream iptv-api
+        run: git clone --depth 1 https://github.com/Guovin/iptv-api.git /tmp/src
+
+      - name: Overlay custom config
+        run: |
+          if [ -d config ]; then
+            cp -r config/. /tmp/src/config/
+          fi
+
+      - name: Install dependencies
+        working-directory: /tmp/src
+        run: |
+          pip install pipenv
+          pipenv install
+
+      - name: Generate playlist
+        working-directory: /tmp/src
+        run: pipenv run python -u main.py
+
+      - name: Commit and push results
+        run: |
+          mkdir -p output
+          cp -f /tmp/src/output/* output/ 2>/dev/null || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add output
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "update playlist $(date -u +'%Y-%m-%d %H:%M UTC')"
+            git push
+          fi
